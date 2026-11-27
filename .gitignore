@@ -1,2 +1,3 @@
-out/
+# Build output and dependencies stay local; they are never committed.
 node_modules/
+out/
