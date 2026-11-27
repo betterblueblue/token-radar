@@ -1,33 +1,32 @@
-// Token Radar's model, radar-2: one snapshot of the protocol universe in, one ranked board out.
+// The radar-2 model: one sealed snapshot in, one ranked board out.
 //
-// The board covers every slug in the snapshot's watchlist (the floor, never a ceiling) and adds
-// pre-token protocols below the floor: the early radar. A protocol is pre-token when its index entry
-// records no token (no market cap, no CoinGecko id, no symbol), and the board only ranks a protocol
-// that is not a wrapped, staked or bridged product of a token that already trades. That last rule is
-// the whole point of the early radar: the watchlist's own definition (input/README.md) already draws
-// it, and this model draws the same line for the early rows, where a bare "no token recorded" check
-// would let bridges, liquid-staking receipts and wrapped tokens in as if they were launches waiting
-// to happen. They are not: WBTC is Bitcoin on Ethereum, a liquid-staking receipt is ETH in a staking
-// product, and neither is a protocol still waiting on a token of its own.
+// The board has two parts. The watchlist is the floor: every protocol the snapshot names with at
+// least floor_usd of TVL and no token on record. The early radar adds pre-token protocols below
+// that floor, by TVL, capped at EARLY_ROWS. Both parts are held to the same eligibility rule, which
+// is the whole point: a protocol counts as pre-token only when DefiLlama records no market cap, no
+// CoinGecko id and no symbol, and it is rankable only when it is not a wrapped, staked or bridged
+// product of a token that already trades, not a versioned pool of another protocol, and not an
+// exchange product. A bare "no token recorded" check would let bridges, liquid-staking receipts and
+// wrapped tokens in as if they were launches waiting to happen. They are not: WBTC is Bitcoin on
+// Ethereum, a liquid-staking receipt is ETH inside a staking product, and neither is a protocol
+// still waiting on a token of its own.
 //
-// Implied value follows only from the snapshot's own figures:
+// Implied value comes only from the snapshot's own figures, never from a hand-written list:
 //
-//   base        = tvl_usd x BASE_MULTIPLE
-//   growth      = clamp(change_7d, -60, 150) per cent
-//   growthMult  = 1 + (growth / 100) x GROWTH_WEIGHT
-//   maturity    = 0.55 + min(age_days, 1460) / 1460 x 0.45   (age_days unknown: 365)
-//   breadth     = 1 + 0.05 x min(chains - 1, 5)              (one chain: 1.00, six or more: 1.25)
-//   implied     = max(1, round(base x growthMult x maturity x breadth))
+//   base       = tvl_usd * BASE_MULTIPLE
+//   growth     = clamp(change_7d, -60, 150) percent
+//   growthMult = 1 + (growth / 100) * GROWTH_WEIGHT
+//   maturity   = 0.55 + min(age_days, 1460) / 1460 * 0.45   (age unknown: 365 days)
+//   breadth    = 1 + 0.05 * min(chains - 1, 5)              (one chain: 1.00, six or more: 1.25)
+//   implied    = max(1, round(base * growthMult * maturity * breadth))
 //
-// TVL is the dominant signal: a token's value scales with the value the protocol secures, so the
-// board is mostly TVL order with the other three signals as adjustments. Growth rewards momentum
-// (a protocol gaining TVL is gaining users, and its launch would land on a rising base) and punishes
-// a shrinking one; maturity rewards a protocol that has run for years with no token (proven, and its
-// launch would be a real event) over one listed a month ago; breadth rewards distribution (a protocol
-// live on many chains reaches more wallets). No protocol name is ever special-cased: the same
-// function scores every row, and the dashboard shows every multiplier next to the number it made.
+// TVL dominates: a token's value scales with the value the protocol secures, so the board is mostly
+// TVL order with the other three signals as adjustments. Growth rewards momentum and punishes a
+// shrinking base; maturity rewards a protocol that has run for years with no token over one listed a
+// month ago; breadth rewards distribution across chains. No name is ever special-cased: one function
+// scores every row, and the dashboard shows each multiplier next to the number it made.
 
-/** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
+/** One protocol entry from the sealed snapshot: exactly its ten fields. */
 export interface SnapshotProtocol {
   slug: string;
   name: string;
@@ -41,7 +40,7 @@ export interface SnapshotProtocol {
   symbol: string | null;
 }
 
-/** The whole snapshot document. */
+/** The whole sealed snapshot document. */
 export interface Snapshot {
   as_of: string;
   source: string;
@@ -50,7 +49,7 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-/** The model's constants, as the dashboard states them. */
+/** The model's tunable constants, as the dashboard states them. */
 export interface ModelConstants {
   base_multiple: number;
   growth_weight: number;
@@ -86,7 +85,7 @@ export const EARLY_ROWS = 160;
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
 
-/** A farm step: the action, what it costs, and how long it takes. */
+/** One farm step: the action, what it costs, and how long it takes. */
 export interface FarmStep {
   text: string;
   cost: string;
@@ -121,7 +120,7 @@ export interface BoardRow {
   farm_steps: string[];
 }
 
-/** The dashboard's compact view of one row, with farm plans generated in the page. */
+/** The dashboard's compact view of one row; the farm plan is generated in the page. */
 export interface RadarRow {
   rank: number;
   slug: string;
@@ -140,7 +139,7 @@ export interface RadarRow {
   watchlist: boolean;
 }
 
-/** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
+/** A live-token protocol: it already trades, so the board shows the market's own value. */
 export interface LiveRow {
   slug: string;
   name: string;
@@ -182,7 +181,7 @@ function finite(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
-/** A whole day count from `from` to `to`, clamped at zero; null when either date is absent or bad. */
+/** Whole days from `from` to `to`, never negative; null when either date is absent or unparseable. */
 export function ageDays(asOf: string, listedAt: string | null): number | null {
   if (listedAt === null) return null;
   const a = Date.parse(`${asOf}T00:00:00Z`);
@@ -206,7 +205,7 @@ export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: Mo
   return { implied, growthPct, growthMult, maturityMult, chainMult, age };
 }
 
-/** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
+/** A name ending in a release marker is a pool of another protocol, not a protocol of its own. */
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 
 /** A whole word "wrapped", "staked" or "staking" in a name: a product of a token that trades. */
@@ -224,8 +223,8 @@ export function isPreToken(p: SnapshotProtocol): boolean {
 }
 
 /**
- * Whether a protocol is one the board may rank: pre-token, not an exchange, not a versioned pool, and
- * not a wrapped, staked or bridged product of a token that already trades. This is the watchlist's own
+ * Whether the board may rank a protocol: pre-token, not an exchange, not a versioned pool, and not
+ * a wrapped, staked or bridged product of a token that already trades. This is the watchlist's own
  * definition from the field guide, applied to the early rows as well as the watchlist.
  */
 export function isRankable(p: SnapshotProtocol): boolean {
@@ -237,12 +236,12 @@ export function isRankable(p: SnapshotProtocol): boolean {
   return true;
 }
 
-/** The snapshot's protocol by slug. */
+/** The snapshot's protocols keyed by slug. */
 function bySlug(protocols: SnapshotProtocol[]): Map<string, SnapshotProtocol> {
   return new Map(protocols.map((p) => [p.slug, p]));
 }
 
-/** The headline sentence's figures: how many watchlist slugs, how many rows, how many live protocols. */
+/** The headline sentence's figures: watchlist slugs, board rows, early rows, live protocols. */
 export interface BoardSummary {
   watchlist_size: number;
   board_size: number;
@@ -254,15 +253,16 @@ export interface BoardSummary {
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
-  // The watchlist is the floor: every slug, even one the snapshot no longer carries (it cannot, but the
-  // board's coverage is the gate's row and is never gambled on a missing record).
+  // The watchlist is the floor: every slug, even one the snapshot no longer carries (it cannot, but
+  // the board's coverage is the gate's row and is never gambled on a missing record).
   for (const slug of snapshot.watchlist) {
     const p = index.get(slug);
     if (p !== undefined) chosen.set(slug, p);
   }
-  // The early radar: pre-token protocols below the watchlist floor, by TVL, capped, and held to the same
-  // eligibility rule as the watchlist. Never a replacement for a watchlist row: a chosen protocol stays
-  // chosen. A wrapped, staked or bridged product is left out even when its TVL is large.
+  // The early radar: pre-token protocols below the watchlist floor, by TVL, capped, and held to the
+  // same eligibility rule as the watchlist. Never a replacement for a watchlist row: a chosen
+  // protocol stays chosen. A wrapped, staked or bridged product is left out even when its TVL is
+  // large.
   const early = snapshot.protocols
     .filter((p) => !chosen.has(p.slug) && isRankable(p) && p.tvl_usd < snapshot.floor_usd)
     .sort((a, b) => b.tvl_usd - a.tvl_usd || (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
@@ -304,7 +304,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
 
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
-/** A step as one string: its action, then its cost and time, within the gate's 20..600 characters. */
+/** One step as a single string: its action, then its cost and time, within the gate's 20..600 characters. */
 export function stepText(step: FarmStep): string {
   let s = `${step.text} Cost: ${step.cost}. Time: ${step.time}.`;
   if (s.length > 600) s = `${s.slice(0, 596)}...`;
@@ -369,8 +369,8 @@ function secondActionFor(p: SnapshotProtocol, capital: number, chain: string): s
 }
 
 /**
- * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is derived from
- * the protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
+ * A protocol's farm plan: seven steps, each an action with a cost and a time. The plan is derived
+ * from the protocol's own record (category, chains, TVL, age), never from a hand-written list of names.
  */
 export function farmSteps(p: SnapshotProtocol, age: number | null): FarmStep[] {
   const chain = chainOf(p);
